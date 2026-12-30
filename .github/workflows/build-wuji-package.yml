@@ -48,11 +48,11 @@ jobs:
       - name: Checkout UniXNU core
         run: |
           set -euo pipefail
-          git init UniXNU
-          git -C UniXNU remote add origin https://github.com/UniXNU/UniXNU.git
-          git -C UniXNU fetch --depth=1 origin "$UNIXNU_REV"
-          git -C UniXNU checkout --detach FETCH_HEAD
-          git -C UniXNU submodule update --init --depth=1
+          git init UniXNU-27
+          git -C UniXNU-27 remote add origin https://github.com/UniXNU/UniXNU.git
+          git -C UniXNU-27 fetch --depth=1 origin "$UNIXNU_REV"
+          git -C UniXNU-27 checkout --detach FETCH_HEAD
+          git -C UniXNU-27 submodule update --init --depth=1
 
       - uses: actions/checkout@v4
         with:
@@ -104,7 +104,7 @@ jobs:
           fi
 
       - name: Release plan
-        working-directory: UniXNU
+        working-directory: UniXNU-27
         run: |
           set -euo pipefail
           ./unixnu status --json -D "$GITHUB_WORKSPACE/device" | head -c 4000 || true
@@ -123,9 +123,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          find UniXNU/out -maxdepth 6 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.macho' -o -name 'package.manifest.json' -o -name '*.json' \) \
+          find UniXNU-27/out -maxdepth 6 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.macho' -o -name 'package.manifest.json' -o -name '*.json' \) \
             -size -3G -print0 2>/dev/null | while IFS= read -r -d '' f; do
-              cp "$f" "out/$(echo "$f" | sed 's|UniXNU/out/||; s|/|__|g')"
+              cp "$f" "out/$(echo "$f" | sed 's|UniXNU-27/out/||; s|/|__|g')"
             done
           ls -lh out | tail -n 40
           (cd out && shasum -a 256 * > SHA256SUMS) || true
