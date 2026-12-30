@@ -70,9 +70,14 @@ title = "UniXNU"
 timeout = 3
 tools = true
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
+# Daily-stable 6 GiB set from docs/AI_FLASHING_GUIDE.md section 4.1 (fix28 baseline), 953 bytes.
+# Keep the joined length strictly under 1000 bytes: the 8 GiB window (darwinboot-memory-size=0x200000000)
+# stalls after the green square, wuji-bt must stay 0, and disable-jobs=com.apple.locationd stops the
+# locationd EXC_ARM_PAC_FAIL crash loop. Boot arguments dropped from the old board list
+# (pagani-gpu-speedbin, ci-mps=0, kern.swap_all_apps, vmm-hide) are not part of the validated set.
 kernel_args = [
-  "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
-  "dk=0", "smp=1", "smp-gic=1", "armcpu-self-ipi=1", "armcpu-edge=1", "cpus=8",
+  "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0", "dk=0",
+  "smp=1", "smp-gic=1", "armcpu-self-ipi=1", "armcpu-edge=1", "cpus=8",
   "sched_preemption_disable_debug_mode=0", "interrupt-masked-debug-mode=0",
   "rd=wujiufs0", "wuji_ufs_dma=1", "offline-apfs-load=1", "data-persist=2", "no-lc=1",
   "offline-mobile-graphics-load=1",
@@ -80,13 +85,16 @@ kernel_args = [
   "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
   "offline-legacy-cpu-present=1", "offline-legacy-phase=4",
   "vsync=120", "vsync-fixed=1", "aks=1", "aks-sls=3",
-  "gpu-addon=1", "wuji-gpu-auto=1", "pagani-gpu-speedbin=1", "pagani-gpu-acd=1", "pagani-gpu-dcvs-min=222", "pagani-gpu-ddr-floor=3", "wuji-psci-idle=1", "ci-mps=0", "ca-triple-buffer=1", "fb-gpu=1", "fb-bgra=1", "fb-half=2", "dpu-scanout=2", "dpu-vsync-irq=1",
-  "backlight=1", "battery=1", "wuji-haptics=1", "wuji-rot=1",
+  "gpu-addon=1", "wuji-gpu-auto=1", "pagani-gpu-acd=1",
+  "fb-gpu=1", "fb-bgra=1", "fb-half=2", "dpu-scanout=2", "dpu-vsync-irq=1",
+  "backlight=1", "battery=1", "wuji-rot=1",
   # fix12: patch 0015 writes launchd's disabled.plist from these (before fix12 nothing read disable-watchdogd).
   "disable-watchdogd=1", "lite=1", "appsync=1", "owner-dataprotect=1", "owner-staged-apps=1",
-  "kern.swap_all_apps=1", "vmm-hide=SpringBoard,MobileGestaltHelper,Preferences",
   # Native Apple USB (05ac:12ab) with the kernel console on usbmux port 6278; usb=0 gives the COM4 CDC console instead.
-  "usb=1", "wuji-diag-port=6278"
+  "usb=1", "wuji-diag-port=6278",
+  "wuji-wifi=3", "wuji-bt=0", "wuji-adsp=2", "wuji-audio=2", "wuji-haptics=2",
+  "pagani-gpu-dcvs-min=222", "pagani-gpu-ddr-floor=3", "ca-triple-buffer=1", "wuji-psci-idle=1",
+  "disable-jobs=com.apple.locationd"
 ]
 
 [payload.runtime]
