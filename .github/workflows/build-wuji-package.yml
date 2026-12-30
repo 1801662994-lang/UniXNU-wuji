@@ -1,0 +1,162 @@
+name: Build Wuji iPadOS 27 images (firmware + kernel + payload + pe)
+
+# Full "unixnu release" run for the Legion Y700 Wuji: builds the UEFI firmware volume from
+# the private Binaries checkout, the XNU kernel, the userdata seed and the final payload
+# image, then publishes every produced image to the PRIVATE artifacts release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile"
+        default: "27"
+      release_tag:
+        description: "Private release tag for the produced images"
+        default: "wuji-pe-v1"
+      uefi_repo:
+        description: "Firmware checkout (owner/repo)"
+        default: "1801662994-lang/uefi-wuji"
+      uefi_ref:
+        description: "Firmware checkout ref"
+        default: "wuji"
+      gpu_tag:
+        description: "Private release tag that holds the GPU addon zip (empty = skip)"
+        default: "gpu-ios27-v1"
+      steps:
+        description: "unixnu release stages"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+  PRIV_REPO: "1801662994-lang/UniXNU-wuji-artifacts"
+  UNIXNU_REV: "0ae5817064e64896e2bdb1b73ec5bbce6d7d68ff"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: Checkout UniXNU core
+        run: |
+          set -euo pipefail
+          git init UniXNU
+          git -C UniXNU remote add origin https://github.com/UniXNU/UniXNU.git
+          git -C UniXNU fetch --depth=1 origin "$UNIXNU_REV"
+          git -C UniXNU checkout --detach FETCH_HEAD
+          git -C UniXNU submodule update --init --depth=1
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.uefi_repo }}
+          ref: ${{ inputs.uefi_ref }}
+          path: uefi
+          token: ${{ secrets.ARTIFACTS_TOKEN }}
+          submodules: false
+
+      - name: Check out private Binaries submodule
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFACTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd uefi
+          git config "submodule.Binaries.url" \
+            "https://x-access-token:${GH_TOKEN}@github.com/1801662994-lang/Device-Binaries.git"
+          git submodule update --init --recursive
+          find Binaries -type f | sort | head -40
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Host tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools nasm unifdef blacktop/tap/ipsw
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          for t in dtc ipsw unifdef mformat mcopy cmake ninja; do command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }; done
+
+      - name: Stage private GPU inputs
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFACTS_TOKEN }}
+          GPU_TAG: ${{ inputs.gpu_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p device/.cache/firmware/wuji-gpu
+          for f in gen80200_aqe.fw gen80200_gmu.bin gen80200_sqe.fw gen80200_zap.mbn; do
+            gh api "repos/${PRIV_REPO}/contents/gpu-fw/$f" -H "Accept: application/vnd.github.raw" \
+              > "device/.cache/firmware/wuji-gpu/$f"
+          done
+          ls -l device/.cache/firmware/wuji-gpu
+          if [ -n "$GPU_TAG" ]; then
+            gh release download "$GPU_TAG" --repo "$PRIV_REPO" --pattern '*.zip' --dir /tmp/gpuaddon
+            mkdir -p device/.cache/gpu-addon-${{ inputs.os == '27' && 'ios27' || 'ios' }}
+            unzip -o -q /tmp/gpuaddon/*.zip -d device/.cache/gpu-addon-${{ inputs.os == '27' && 'ios27' || 'ios' }}
+            ls -l device/.cache/gpu-addon-*/
+          fi
+
+      - name: Release plan
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          ./unixnu status --json -D "$GITHUB_WORKSPACE/device" | head -c 4000 || true
+
+      - name: Package (firmware + kernel + userdata + payload + pe)
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          scripts/package.sh --os "${{ inputs.os }}" --uefi ../uefi 2>&1 | tee /tmp/package.log | tail -n 200
+
+      - name: Collect images
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find UniXNU/out -maxdepth 6 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.macho' -o -name 'package.manifest.json' -o -name '*.json' \) \
+            -size -3G -print0 2>/dev/null | while IFS= read -r -d '' f; do
+              cp "$f" "out/$(echo "$f" | sed 's|UniXNU/out/||; s|/|__|g')"
+            done
+          ls -lh out | tail -n 40
+          (cd out && shasum -a 256 * > SHA256SUMS) || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wuji-images-${{ inputs.os }}
+          path: out/*
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Publish images to private release
+        if: always() && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFACTS_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          ls out >/dev/null 2>&1 || exit 0
+          [ -n "$(ls -A out 2>/dev/null || true)" ] || exit 0
+          vis=$(gh api "repos/${PRIV_REPO}" --jq .private)
+          [ "$vis" = "true" ] || { echo "::error::artifacts repo is not private"; exit 1; }
+          zip -q -9 "wuji-images-${TAG}.zip" out/*
+          if gh release view "$TAG" --repo "$PRIV_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "wuji-images-${TAG}.zip" --repo "$PRIV_REPO" --clobber
+          else
+            gh release create "$TAG" "wuji-images-${TAG}.zip" --repo "$PRIV_REPO" --title "Wuji images ${TAG}" \
+              --notes "unixnu release from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          fi
+
+      - name: Diagnose on failure
+        if: failure()
+        run: tail -n 120 /tmp/package.log 2>/dev/null || true
